@@ -555,7 +555,7 @@ async function getPlayerGlossiesHypixel(name) {
   return { count: total, profileName: profile.cute_name || 'Unknown', lastSave: member.last_save || null };
 }
 
-async function fetchCoflnetMember(name) {
+async function fetchCoflnetProfileMap(name) {
   const uuid = await getUuid(name);
   if (!uuid.ok) {
     const reason = uuidFailureReason(uuid);
@@ -575,14 +575,21 @@ async function fetchCoflnetMember(name) {
     return { ok: false, reason: 'sem perfis SkyBlock (API desligada?)' };
   }
 
-  const wanted = TARGET_PROFILE.toLowerCase();
+  return { ok: true, uuid: uuid.id, profiles };
+}
+
+async function fetchCoflnetMember(name, wantedProfile = TARGET_PROFILE) {
+  const map = await fetchCoflnetProfileMap(name);
+  if (!map.ok) return map;
+
+  const wanted = wantedProfile.toLowerCase();
   const entry =
-    Object.entries(profiles).find(([cuteName]) => cuteName.toLowerCase() === wanted) ||
-    Object.entries(profiles)[0];
+    Object.entries(map.profiles).find(([cuteName]) => cuteName.toLowerCase() === wanted) ||
+    Object.entries(map.profiles)[0];
   const [profileName, profileId] = entry;
 
   const res = await fetchJsonWithRetry(
-    `https://sky.coflnet.com/api/profile/${uuid.id}/${profileId}`,
+    `https://sky.coflnet.com/api/profile/${map.uuid}/${profileId}`,
     { headers: COFLNET_HEADERS }
   );
   if (!res.ok) {
@@ -594,40 +601,68 @@ async function fetchCoflnetMember(name) {
     return { ok: false, reason: 'perfil indisponível na SkyCofl' };
   }
 
-  return { ok: true, uuid: uuid.id, profileName, profileId, member };
+  return { ok: true, uuid: map.uuid, profileName, profileId, member };
+}
+
+async function countPlayerContainers(member) {
+  let total = 0;
+  for (const root of [member.inventory, member.shared_inventory]) {
+    total += await countInventory(root);
+  }
+  return total;
 }
 
 async function getPlayerGlossiesCoflnet(name) {
   const profile = await fetchCoflnetMember(name);
   if (!profile.ok) return { count: 0, reason: profile.reason };
 
-  const inventory = profile.member.inventory;
-  if (!inventory) return { count: 0, reason: 'inventário desligado na API' };
+  let total = await countPlayerContainers(profile.member);
+  let profileName = profile.profileName;
 
-  let total = 0;
-  for (const [key, value] of Object.entries(inventory)) {
-    if (key === 'sacks_counts' || key === 'backpack_icons' || key === 'wardrobe_equipped_slot') {
-      continue;
+  if (total === 0) {
+    const map = await fetchCoflnetProfileMap(name).catch(() => null);
+    if (map && map.ok) {
+      for (const [cuteName, profileId] of Object.entries(map.profiles)) {
+        if (profileId === profile.profileId) continue;
+        const res = await fetchJsonWithRetry(
+          `https://sky.coflnet.com/api/profile/${map.uuid}/${profileId}`,
+          { headers: COFLNET_HEADERS }
+        );
+        if (!res.ok || !res.json || !res.json.player_id) continue;
+        const count = await countPlayerContainers(res.json);
+        if (count) {
+          total += count;
+          profileName = `${profileName}+${cuteName}`;
+        }
+      }
     }
-    total += await countInventory(value);
   }
-  total += Number(inventory.sacks_counts && inventory.sacks_counts[GLOSSY_ITEM_ID]) || 0;
 
-  return { count: total, profileName: profile.profileName };
+  return { count: total, profileName };
 }
 
+const GLOSSY_COUNT_TTL_MS = 5 * 60 * 1000;
+const glossyCountCache = new Map();
+
 async function getPlayerGlossies(name) {
+  const key = name.toLowerCase();
+  const cached = glossyCountCache.get(key);
+  if (cached && cached.expires > Date.now()) return cached.value;
+
   const cozy = await getPlayerGlossiesCoflnet(name).catch((err) => {
     console.error(`[${name}] SkyCofl falhou: ${err.message}`);
     return { count: 0, reason: `SkyCofl: ${err.message}` };
   });
-  if (!cozy.reason) return cozy;
-  if (process.env.HYPIXEL_API_KEY) {
+
+  let result = cozy;
+  if (cozy.reason && process.env.HYPIXEL_API_KEY) {
     console.warn(`[${name}] SkyCofl indisponível (${cozy.reason}); a tentar Hypixel.`);
     const hypixel = await getPlayerGlossiesHypixel(name);
-    if (!hypixel.reason) return hypixel;
+    if (!hypixel.reason) result = hypixel;
   }
-  return cozy;
+
+  glossyCountCache.set(key, { value: result, expires: Date.now() + GLOSSY_COUNT_TTL_MS });
+  return result;
 }
 
 async function mapLimit(items, limit, fn) {
@@ -1151,6 +1186,35 @@ async function verifyHypixelKey() {
   }
 }
 
+const BAZAAR_SNAPSHOT_TTL_MS = 5 * 60 * 1000;
+const bazaarSnapshotCache = new Map();
+
+async function fetchBazaarSnapshot(itemId) {
+  const cached = bazaarSnapshotCache.get(itemId);
+  if (cached && cached.expires > Date.now()) return cached.value;
+
+  const res = await fetch(`https://sky.coflnet.com/api/bazaar/${itemId}/snapshot`, {
+    headers: COFLNET_HEADERS,
+  });
+  if (!res.ok) throw new Error(`bazaar snapshot HTTP ${res.status}`);
+  const body = await res.json();
+  const buy = Number(body.buyPrice);
+  const sell = Number(body.sellPrice);
+  if (!Number.isFinite(buy) || !Number.isFinite(sell)) throw new Error('bazaar snapshot inválido');
+
+  const rawTimestamp = body.timeStamp || body.timestamp;
+  let timestampMs = Date.now();
+  if (rawTimestamp) {
+    const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(rawTimestamp);
+    const parsed = new Date(hasZone ? rawTimestamp : `${rawTimestamp}Z`).getTime();
+    if (Number.isFinite(parsed)) timestampMs = parsed;
+  }
+
+  const value = { buy, sell, timestampMs };
+  bazaarSnapshotCache.set(itemId, { value, expires: Date.now() + BAZAAR_SNAPSHOT_TTL_MS });
+  return value;
+}
+
 async function fetchBazaarData(itemId) {
   const res = await fetch(`https://sky.coflnet.com/api/bazaar/${itemId}/history/week`);
   const history = await res.json();
@@ -1237,7 +1301,13 @@ function buildBazaarChart(itemId, labels, prices, color = '#00d26a') {
 }
 
 async function buildGlossyEmbed() {
-  const data = await fetchBazaarData('GLOSSY_GEMSTONE');
+  const [data, snapshot] = await Promise.all([
+    fetchBazaarData(GLOSSY_ITEM_ID),
+    fetchBazaarSnapshot(GLOSSY_ITEM_ID).catch((err) => {
+      console.error(`[glossy] snapshot indisponível: ${err.message}`);
+      return null;
+    }),
+  ]);
 
   let glossiesField;
   const results = [];
@@ -1259,14 +1329,18 @@ async function buildGlossyEmbed() {
     .setColor(0x00d26a)
     .setTitle('Glossy Gemstone - Bazaar Price')
     .setDescription(
-      `**Buy price:** ${exactCoins(data.last.buy)} coins\n` +
-      `**Sell price:** ${exactCoins(data.last.sell)} coins\n` +
+      `**Buy price:** ${exactCoins(snapshot ? snapshot.buy : data.last.buy)} coins\n` +
+      `**Sell price:** ${exactCoins(snapshot ? snapshot.sell : data.last.sell)} coins\n` +
       `**7-day change:** ${data.change >= 0 ? '+' : ''}${exactCoins(data.change)} (${data.changePct >= 0 ? '+' : ''}${data.changePct.toFixed(1)}%)\n` +
       `**Min / Max (7d):** ${exactCoins(data.minPrice)} / ${exactCoins(data.maxPrice)} coins`
     )
     .addFields({ name: 'Glossies in inventories', value: glossiesField })
     .setImage(data.chartUrl)
-    .setFooter({ text: `Data: ${data.lastDate.toUTCString()} | sky.coflnet.com | build ${DEPLOY_LABEL}` });
+    .setFooter({
+      text: snapshot
+        ? `Preço: ${formatLisbonTime(new Date(snapshot.timestampMs))} (${timeAgo(Date.now() - snapshot.timestampMs)}) | sky.coflnet.com | build ${DEPLOY_LABEL}`
+        : `Data: ${data.lastDate.toUTCString()} | sky.coflnet.com | build ${DEPLOY_LABEL}`,
+    });
 
   return embed;
 }
