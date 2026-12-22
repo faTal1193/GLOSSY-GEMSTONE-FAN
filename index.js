@@ -661,16 +661,17 @@ async function getPlayerGlossies(name, { force = false } = {}) {
   const cached = glossyCountCache.get(key);
   if (!force && cached && cached.expires > Date.now()) return cached.value;
 
-  const cozy = await getPlayerGlossiesCoflnet(name).catch((err) => {
-    console.error(`[${name}] SkyCofl falhou: ${err.message}`);
-    return { count: 0, reason: `SkyCofl: ${err.message}` };
-  });
-
-  let result = cozy;
-  if (cozy.reason && process.env.HYPIXEL_API_KEY) {
-    console.warn(`[${name}] SkyCofl indisponível (${cozy.reason}); a tentar Hypixel.`);
-    const hypixel = await getPlayerGlossiesHypixel(name);
-    if (!hypixel.reason) result = hypixel;
+  let result;
+  if (process.env.HYPIXEL_API_KEY) {
+    const hypixel = await getPlayerGlossiesHypixel(name).catch((err) => ({ count: 0, reason: `Hypixel: ${err.message}` }));
+    if (!hypixel.reason) {
+      result = hypixel;
+    } else {
+      console.warn(`[${name}] Hypixel indisponivel (${hypixel.reason}); a tentar SkyCofl.`);
+      result = await getPlayerGlossiesCoflnet(name).catch((err) => ({ count: 0, reason: `SkyCofl: ${err.message}` }));
+    }
+  } else {
+    result = await getPlayerGlossiesCoflnet(name).catch((err) => ({ count: 0, reason: `SkyCofl: ${err.message}` }));
   }
 
   glossyCountCache.set(key, { value: result, expires: Date.now() + GLOSSY_COUNT_TTL_MS });
