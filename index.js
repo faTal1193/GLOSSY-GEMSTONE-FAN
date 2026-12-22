@@ -810,8 +810,8 @@ function formatNetworth(value) {
   return String(Math.round(n));
 }
 
-async function fetchNetworthInput(name) {
-  const profile = await fetchCoflnetMember(name);
+async function fetchNetworthInput(name, { maxAge = null } = {}) {
+  const profile = await fetchCoflnetMember(name, TARGET_PROFILE, { maxAge });
   if (!profile.ok) return { ok: false, name, reason: profile.reason };
   return { ok: true, name, ...profile };
 }
@@ -839,9 +839,10 @@ function findMemberEntry(members, uuid) {
   return Object.entries(members || {}).find(([key]) => normalizeUuid(key) === target);
 }
 
-async function fetchMuseumData(uuid, profileId, { force = false } = {}) {
+async function fetchMuseumData(uuid, profileId, { force = false, maxAge = null } = {}) {
+  const base = `https://sky.coflnet.com/api/profile/${uuid}/${profileId}/museum`;
   const res = await fetchJsonWithRetry(
-    `https://sky.coflnet.com/api/profile/${uuid}/${profileId}/museum`,
+    maxAge ? `${base}?maxAge=${encodeURIComponent(maxAge)}` : base,
     { headers: COFLNET_HEADERS }
   ).catch(() => ({ ok: false }));
   if (!res.ok || !res.json) return undefined;
@@ -889,11 +890,11 @@ async function fetchHypixelNetworthData(uuid, profileId, { force = false } = {})
   return { member, museumData };
 }
 
-async function calculateNetworth(input, { force = false } = {}) {
+async function calculateNetworth(input, { force = false, maxAge = null } = {}) {
   const { name, uuid, profileId, profileName, member: cachedMember } = input;
   const fresh = await fetchHypixelNetworthData(uuid, profileId, { force }).catch(() => null);
   const member = (fresh && fresh.member) || cachedMember;
-  const museumData = (fresh && fresh.museumData) || (await fetchMuseumData(uuid, profileId, { force }));
+  const museumData = (fresh && fresh.museumData) || (await fetchMuseumData(uuid, profileId, { force, maxAge }));
 
   let networth;
   try {
@@ -916,8 +917,11 @@ async function calculateNetworth(input, { force = false } = {}) {
 }
 
 async function getNetworthComparison(names, { force = false } = {}) {
+  const maxAge = shouldForceCoflnetRefresh('networth')
+    ? new Date(Date.now() + 60 * 1000).toISOString()
+    : null;
   const inputs = await mapLimit(names, 3, (name) =>
-    fetchNetworthInput(name).catch((err) => ({
+    fetchNetworthInput(name, { maxAge }).catch((err) => ({
       ok: false,
       name,
       reason: `SkyCofl: ${err.message}`,
@@ -926,7 +930,7 @@ async function getNetworthComparison(names, { force = false } = {}) {
 
   return mapLimit(inputs, 3, (input) =>
     input.ok
-      ? calculateNetworth(input, { force }).catch((err) => ({
+      ? calculateNetworth(input, { force, maxAge }).catch((err) => ({
           ok: false,
           name: input.name,
           reason: `SkyCofl: ${err.message}`,
