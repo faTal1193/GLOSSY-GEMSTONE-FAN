@@ -226,7 +226,7 @@ function formatCacheAge(lastModified) {
   if (!lastModified) return '';
   const parsed = Date.parse(lastModified);
   if (!Number.isFinite(parsed)) return '';
-  const age = timeAgo(Date.now() - parsed);
+  const age = timeAgo(parsed);
   return age === 'agora mesmo' ? age : `há ${age}`;
 }
 
@@ -1373,7 +1373,7 @@ async function buildGlossyEmbed() {
     .setImage(data.chartUrl)
     .setFooter({
       text: (snapshot
-        ? `Preço: ${formatLisbonTime(new Date(snapshot.timestampMs))} (${timeAgo(Date.now() - snapshot.timestampMs)})`
+        ? `Preço: ${formatLisbonTime(new Date(snapshot.timestampMs))} (${timeAgo(snapshot.timestampMs)})`
         : `Data: ${data.lastDate.toUTCString()}`) +
         ` | sky.coflnet.com${cacheNote} | build ${DEPLOY_LABEL}`,
     });
@@ -1585,7 +1585,7 @@ async function sendAlertMessage(alert, priceNow, product = null) {
   const itemName = ALERT_ITEMS[alert.itemId] || alert.itemId;
   const arrow = alert.direction === 'baixo' ? 'abaixo de' : 'acima de';
   const quantized =
-    typeof product.lastUpdated === 'number' ? timeAgo(Date.now() - product.lastUpdated) : '';
+    typeof product.lastUpdated === 'number' ? timeAgo(product.lastUpdated) : '';
 
   const embed = new EmbedBuilder()
     .setColor(alertItemColor(alert.itemId))
