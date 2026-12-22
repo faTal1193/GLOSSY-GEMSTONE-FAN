@@ -777,10 +777,11 @@ async function fetchNetworthInput(name) {
   return { ok: true, name, ...profile };
 }
 
-const HYPIXEL_CACHE_TTL_MS = 5 * 60 * 1000;
+const HYPIXEL_CACHE_TTL_MS = 60 * 1000;
 const hypixelCache = new Map();
 
-function cacheGet(key) {
+function cacheGet(key, { force = false } = {}) {
+  if (force) return undefined;
   const entry = hypixelCache.get(key);
   if (!entry) return undefined;
   if (entry.expires <= Date.now()) {
@@ -799,7 +800,7 @@ function findMemberEntry(members, uuid) {
   return Object.entries(members || {}).find(([key]) => normalizeUuid(key) === target);
 }
 
-async function fetchMuseumData(uuid, profileId) {
+async function fetchMuseumData(uuid, profileId, { force = false } = {}) {
   const res = await fetchJsonWithRetry(
     `https://sky.coflnet.com/api/profile/${uuid}/${profileId}/museum`,
     { headers: COFLNET_HEADERS }
@@ -808,7 +809,7 @@ async function fetchMuseumData(uuid, profileId) {
   return { items: res.json.items || {}, special: res.json.special || [] };
 }
 
-async function fetchHypixelNetworthData(uuid, profileId) {
+async function fetchHypixelNetworthData(uuid, profileId, { force = false } = {}) {
   const apiKey = process.env.HYPIXEL_API_KEY;
   if (!apiKey) return null;
 
@@ -816,7 +817,7 @@ async function fetchHypixelNetworthData(uuid, profileId) {
   const profileKey = `profile:${profileId}:${normalizeUuid(uuid)}`;
   const museumKey = `museum:${profileId}:${normalizeUuid(uuid)}`;
 
-  let member = cacheGet(profileKey);
+  let member = cacheGet(profileKey, { force });
   if (!member) {
     const profileRes = await fetchJsonWithRetry(
       `https://api.hypixel.net/v2/skyblock/profile?profile=${encodeURIComponent(profileId)}`,
@@ -831,7 +832,7 @@ async function fetchHypixelNetworthData(uuid, profileId) {
     cacheSet(profileKey, member);
   }
 
-  let museumData = cacheGet(museumKey);
+  let museumData = cacheGet(museumKey, { force });
   if (!museumData) {
     const museumRes = await fetchJsonWithRetry(
       `https://api.hypixel.net/v2/skyblock/museum?profile=${encodeURIComponent(profileId)}`,
@@ -849,11 +850,11 @@ async function fetchHypixelNetworthData(uuid, profileId) {
   return { member, museumData };
 }
 
-async function calculateNetworth(input) {
+async function calculateNetworth(input, { force = false } = {}) {
   const { name, uuid, profileId, profileName, member: cachedMember } = input;
-  const fresh = await fetchHypixelNetworthData(uuid, profileId).catch(() => null);
+  const fresh = await fetchHypixelNetworthData(uuid, profileId, { force }).catch(() => null);
   const member = (fresh && fresh.member) || cachedMember;
-  const museumData = (fresh && fresh.museumData) || (await fetchMuseumData(uuid, profileId));
+  const museumData = (fresh && fresh.museumData) || (await fetchMuseumData(uuid, profileId, { force }));
 
   let networth;
   try {
@@ -875,7 +876,7 @@ async function calculateNetworth(input) {
   };
 }
 
-async function getNetworthComparison(names) {
+async function getNetworthComparison(names, { force = false } = {}) {
   const inputs = await mapLimit(names, 3, (name) =>
     fetchNetworthInput(name).catch((err) => ({
       ok: false,
@@ -886,7 +887,7 @@ async function getNetworthComparison(names) {
 
   return mapLimit(inputs, 3, (input) =>
     input.ok
-      ? calculateNetworth(input).catch((err) => ({
+      ? calculateNetworth(input, { force }).catch((err) => ({
           ok: false,
           name: input.name,
           reason: `SkyCofl: ${err.message}`,
@@ -1140,7 +1141,7 @@ function buildNetworthView(results, view) {
 async function handleNetworthCommand(interaction) {
   await interaction.deferReply();
   try {
-    const results = await getNetworthComparison(GLOSSY_PLAYERS);
+    const results = await getNetworthComparison(GLOSSY_PLAYERS, { force: true });
     const sessionId = createNetworthSession(results);
     await interaction.editReply({
       embeds: [buildNetworthView(results, 'money')],
