@@ -245,7 +245,7 @@ function getNextElectionOpenMs(nowMs = Date.now()) {
 
 function formatCountdown(ms) {
   if (ms <= 0) return 'acabou';
-  const totalMin = Math.ceil(ms / 60000);
+  const totalMin = Math.floor(ms / 60000);
   const days = Math.floor(totalMin / 1440);
   const hours = Math.floor((totalMin % 1440) / 60);
   const minutes = totalMin % 60;
