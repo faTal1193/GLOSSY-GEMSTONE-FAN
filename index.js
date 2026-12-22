@@ -222,6 +222,14 @@ function timeAgo(ms) {
   return `${Math.floor(hours / 24)} d`;
 }
 
+function formatCacheAge(lastModified) {
+  if (!lastModified) return '';
+  const parsed = Date.parse(lastModified);
+  if (!Number.isFinite(parsed)) return '';
+  const age = timeAgo(Date.now() - parsed);
+  return age === 'agora mesmo' ? age : `há ${age}`;
+}
+
 const SKYBLOCK_EPOCH_MS = 1560275700000;
 const SKYBLOCK_DAY_MS = 20 * 60 * 1000;
 const SKYBLOCK_YEAR_MS = 372 * SKYBLOCK_DAY_MS;
@@ -358,7 +366,9 @@ async function fetchJsonWithRetry(url, options, attempts = 3) {
         json = null;
       }
       lastStatus = res.status;
-      if (res.ok && json && !json.slug) return { ok: true, json };
+      if (res.ok && json && !json.slug) {
+        return { ok: true, json, lastModified: res.headers.get('last-modified') };
+      }
       if (json && json.slug) lastError = json.message || json.slug;
       else lastError = `HTTP ${res.status}`;
       if (res.status === 404 || (res.status !== 429 && res.status < 500)) {
@@ -613,7 +623,14 @@ async function fetchCoflnetMember(name, wantedProfile = TARGET_PROFILE) {
     return { ok: false, reason: 'perfil indisponível na SkyCofl' };
   }
 
-  return { ok: true, uuid: map.uuid, profileName, profileId, member };
+  return {
+    ok: true,
+    uuid: map.uuid,
+    profileName,
+    profileId,
+    member,
+    lastModified: res.lastModified || null,
+  };
 }
 
 async function countPlayerContainers(member) {
@@ -630,6 +647,7 @@ async function getPlayerGlossiesCoflnet(name) {
 
   let total = await countPlayerContainers(profile.member);
   let profileName = profile.profileName;
+  let lastModified = profile.lastModified;
 
   if (total === 0) {
     const map = await fetchCoflnetProfileMap(name).catch(() => null);
@@ -645,12 +663,13 @@ async function getPlayerGlossiesCoflnet(name) {
         if (count) {
           total += count;
           profileName = `${profileName}+${cuteName}`;
+          lastModified = res.lastModified || lastModified;
         }
       }
     }
   }
 
-  return { count: total, profileName };
+  return { count: total, profileName, lastModified };
 }
 
 const GLOSSY_COUNT_TTL_MS = 60 * 1000;
@@ -1330,10 +1349,16 @@ async function buildGlossyEmbed() {
       if (result.reason) {
         return `• **${name}** - N/A (${result.reason})`;
       }
-      const saved = result.lastSave ? ` | save ${timeAgo(result.lastSave)}` : '';
+      const saved = result.lastSave
+        ? ` | save ${timeAgo(result.lastSave)}`
+        : ` | cache ${formatCacheAge(result.lastModified)}`;
       return `• **${name}** - ||${String(result.count).padStart(5, '0')}|| (${result.profileName}${saved})`;
     })
     .join('\n');
+
+  const cacheNote = results.some((result) => result.lastModified)
+    ? ' | Contagens: SkyCofl cache (podem estar atrasadas face ao jogo)'
+    : '';
 
   const embed = new EmbedBuilder()
     .setColor(0x00d26a)
@@ -1347,9 +1372,10 @@ async function buildGlossyEmbed() {
     .addFields({ name: 'Glossies in inventories', value: glossiesField })
     .setImage(data.chartUrl)
     .setFooter({
-      text: snapshot
-        ? `Preço: ${formatLisbonTime(new Date(snapshot.timestampMs))} (${timeAgo(Date.now() - snapshot.timestampMs)}) | sky.coflnet.com | build ${DEPLOY_LABEL}`
-        : `Data: ${data.lastDate.toUTCString()} | sky.coflnet.com | build ${DEPLOY_LABEL}`,
+      text: (snapshot
+        ? `Preço: ${formatLisbonTime(new Date(snapshot.timestampMs))} (${timeAgo(Date.now() - snapshot.timestampMs)})`
+        : `Data: ${data.lastDate.toUTCString()}`) +
+        ` | sky.coflnet.com${cacheNote} | build ${DEPLOY_LABEL}`,
     });
 
   return embed;
