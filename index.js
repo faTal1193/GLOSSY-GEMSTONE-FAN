@@ -653,13 +653,13 @@ async function getPlayerGlossiesCoflnet(name) {
   return { count: total, profileName };
 }
 
-const GLOSSY_COUNT_TTL_MS = 5 * 60 * 1000;
+const GLOSSY_COUNT_TTL_MS = 60 * 1000;
 const glossyCountCache = new Map();
 
-async function getPlayerGlossies(name) {
+async function getPlayerGlossies(name, { force = false } = {}) {
   const key = name.toLowerCase();
   const cached = glossyCountCache.get(key);
-  if (cached && cached.expires > Date.now()) return cached.value;
+  if (!force && cached && cached.expires > Date.now()) return cached.value;
 
   const cozy = await getPlayerGlossiesCoflnet(name).catch((err) => {
     console.error(`[${name}] SkyCofl falhou: ${err.message}`);
@@ -1316,24 +1316,20 @@ async function buildGlossyEmbed() {
   const [data, snapshot] = await Promise.all([
     fetchBazaarData(GLOSSY_ITEM_ID),
     fetchBazaarSnapshot(GLOSSY_ITEM_ID).catch((err) => {
-      console.error(`[glossy] snapshot indisponível: ${err.message}`);
+      console.error(`[glossy] snapshot indisponivel: ${err.message}`);
       return null;
     }),
   ]);
 
-  let glossiesField;
-  const results = [];
-  for (const player of GLOSSY_PLAYERS) {
-    results.push(await getPlayerGlossies(player));
-  }
-  glossiesField = results
+  const results = await mapLimit(GLOSSY_PLAYERS, 3, (player) => getPlayerGlossies(player, { force: true }));
+  const glossiesField = results
     .map((result, index) => {
       const name = GLOSSY_PLAYERS[index];
       if (result.reason) {
-        return `• **${name}** — N/A (${result.reason})`;
+        return `• **${name}** - N/A (${result.reason})`;
       }
-      const saved = result.lastSave ? ` · save ${timeAgo(result.lastSave)}` : '';
-      return `• **${name}** — ||${String(result.count).padStart(5, '0')}|| (${result.profileName}${saved})`;
+      const saved = result.lastSave ? ` | save ${timeAgo(result.lastSave)}` : '';
+      return `• **${name}** - ||${String(result.count).padStart(5, '0')}|| (${result.profileName}${saved})`;
     })
     .join('\n');
 
