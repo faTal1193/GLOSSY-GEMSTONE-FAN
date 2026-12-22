@@ -1413,7 +1413,7 @@ async function buildElectionEmbed() {
     const sorted = election.candidates.slice().sort((a, b) => b.votes - a.votes);
 
     const endMs = skyblockElectionEndMs(election.year);
-    const remainingMs = endMs - lastUpdated.getTime();
+    const remainingMs = endMs - Date.now();
     const countdownLine =
       remainingMs > 0
         ? `\n**Termina em:** ${formatLisbonTime(new Date(endMs))} \n**Falta:** ${formatCountdown(remainingMs)}`
@@ -1436,8 +1436,9 @@ async function buildElectionEmbed() {
 
     addChunkedFields(embed, '**Candidates**', candidateLines);
   } else {
-    const next = getNextElectionOpenMs(lastUpdated.getTime());
-    const remainingMs = next.openMs - lastUpdated.getTime();
+    const nowMs = Date.now();
+    const next = getNextElectionOpenMs(nowMs);
+    const remainingMs = next.openMs - nowMs;
     const openDate = new Date(next.openMs);
     const hoursLeft = (remainingMs / 3600000).toFixed(1);
     embed.addFields({
