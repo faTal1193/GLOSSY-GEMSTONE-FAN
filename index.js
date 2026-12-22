@@ -225,10 +225,22 @@ function timeAgo(ms) {
 const SKYBLOCK_EPOCH_MS = 1560275700000;
 const SKYBLOCK_DAY_MS = 20 * 60 * 1000;
 const SKYBLOCK_YEAR_MS = 372 * SKYBLOCK_DAY_MS;
-const ELECTION_END_OFFSET_DAYS = 88;
+const ELECTION_END_OFFSET_DAYS = 88; // Late Spring 27th
+const ELECTION_OPEN_OFFSET_DAYS = 181; // Late Summer 27th
 
 function skyblockElectionEndMs(year) {
   return SKYBLOCK_EPOCH_MS + year * SKYBLOCK_YEAR_MS + ELECTION_END_OFFSET_DAYS * SKYBLOCK_DAY_MS;
+}
+
+function skyblockElectionOpenMs(year) {
+  return SKYBLOCK_EPOCH_MS + (year - 1) * SKYBLOCK_YEAR_MS + ELECTION_OPEN_OFFSET_DAYS * SKYBLOCK_DAY_MS;
+}
+
+function getNextElectionOpenMs(nowMs = Date.now()) {
+  const currentYear = Math.floor((nowMs - SKYBLOCK_EPOCH_MS) / SKYBLOCK_YEAR_MS) + 1;
+  let openMs = skyblockElectionOpenMs(currentYear);
+  if (openMs <= nowMs) openMs = skyblockElectionOpenMs(currentYear + 1);
+  return { openMs, year: openMs === skyblockElectionOpenMs(currentYear) ? currentYear : currentYear + 1 };
 }
 
 function formatCountdown(ms) {
@@ -1424,9 +1436,16 @@ async function buildElectionEmbed() {
 
     addChunkedFields(embed, '**Candidates**', candidateLines);
   } else {
+    const next = getNextElectionOpenMs(lastUpdated.getTime());
+    const remainingMs = next.openMs - lastUpdated.getTime();
+    const openDate = new Date(next.openMs);
+    const hoursLeft = (remainingMs / 3600000).toFixed(1);
     embed.addFields({
       name: '**Election**',
-      value: 'There is no election running right now.',
+      value:
+        'There is no election running right now.\n' +
+        `**Próxima eleição (Year ${next.year}):** ${formatLisbonTime(openDate)} (Lisboa)\n` +
+        `**Falta:** ${formatCountdown(remainingMs)} (${hoursLeft}h)`,
     });
   }
 
