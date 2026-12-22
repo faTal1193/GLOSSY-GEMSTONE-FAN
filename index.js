@@ -600,7 +600,23 @@ async function fetchCoflnetProfileMap(name) {
   return { ok: true, uuid: uuid.id, profiles };
 }
 
-async function fetchCoflnetMember(name, wantedProfile = TARGET_PROFILE) {
+const COFLNET_REFRESH_THROTTLE_MS = 60 * 1000;
+const coflnetRefreshThrottle = new Map();
+
+function shouldForceCoflnetRefresh(name) {
+  const key = name.toLowerCase();
+  const last = coflnetRefreshThrottle.get(key) || 0;
+  if (Date.now() - last < COFLNET_REFRESH_THROTTLE_MS) return false;
+  coflnetRefreshThrottle.set(key, Date.now());
+  return true;
+}
+
+function coflnetProfileUrl(uuid, profileId, maxAge = null) {
+  const base = `https://sky.coflnet.com/api/profile/${uuid}/${profileId}`;
+  return maxAge ? `${base}?maxAge=${encodeURIComponent(maxAge)}` : base;
+}
+
+async function fetchCoflnetMember(name, wantedProfile = TARGET_PROFILE, { maxAge = null } = {}) {
   const map = await fetchCoflnetProfileMap(name);
   if (!map.ok) return map;
 
@@ -611,7 +627,7 @@ async function fetchCoflnetMember(name, wantedProfile = TARGET_PROFILE) {
   const [profileName, profileId] = entry;
 
   const res = await fetchJsonWithRetry(
-    `https://sky.coflnet.com/api/profile/${map.uuid}/${profileId}`,
+    coflnetProfileUrl(map.uuid, profileId, maxAge),
     { headers: COFLNET_HEADERS }
   );
   if (!res.ok) {
@@ -642,7 +658,10 @@ async function countPlayerContainers(member) {
 }
 
 async function getPlayerGlossiesCoflnet(name) {
-  const profile = await fetchCoflnetMember(name);
+  const maxAge = shouldForceCoflnetRefresh(name)
+    ? new Date(Date.now() + 60 * 1000).toISOString()
+    : null;
+  const profile = await fetchCoflnetMember(name, TARGET_PROFILE, { maxAge });
   if (!profile.ok) return { count: 0, reason: profile.reason };
 
   let total = await countPlayerContainers(profile.member);
@@ -655,7 +674,7 @@ async function getPlayerGlossiesCoflnet(name) {
       for (const [cuteName, profileId] of Object.entries(map.profiles)) {
         if (profileId === profile.profileId) continue;
         const res = await fetchJsonWithRetry(
-          `https://sky.coflnet.com/api/profile/${map.uuid}/${profileId}`,
+          coflnetProfileUrl(map.uuid, profileId, maxAge),
           { headers: COFLNET_HEADERS }
         );
         if (!res.ok || !res.json || !res.json.player_id) continue;
